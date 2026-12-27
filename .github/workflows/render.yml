@@ -1,0 +1,63 @@
+name: Render Remot
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        bagian: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Buka zip
+        run: unzip -q -o ./*.zip
+      - name: Pasang alat
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-liberation
+          cd remot
+          npm install --no-save three@0.170.0 playwright@1.63.0
+          npx playwright install --with-deps chromium
+      - name: Render
+        run: |
+          cd remot
+          AWAL=$(( ${{ matrix.bagian }} * 185 ))
+          AKHIR=$(( AWAL + 184 ))
+          node r.mjs range $AWAL $AKHIR full
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frame-${{ matrix.bagian }}
+          path: remot/full
+          retention-days: 3
+
+  gabung:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Buka zip
+        run: unzip -q -o ./*.zip
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: frame-*
+          merge-multiple: true
+          path: full
+      - name: Gabung video dan suara
+        run: |
+          command -v ffmpeg || { sudo apt-get update; sudo apt-get install -y ffmpeg; }
+          test "$(ls full/*.jpg | wc -l)" -eq 2220
+          ffmpeg -framerate 30 -i full/%05d.jpg -i remot/audio.m4a -map 0:v -map 1:a -t 74 \
+            -c:v libx264 -preset medium -crf 20 -maxrate 2400k -bufsize 4800k -pix_fmt yuv420p \
+            -c:a copy -movflags +faststart Remot.mp4
+      - name: Terbitkan ke Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "remot-${{ github.run_number }}-${{ github.run_attempt }}" Remot.mp4 --title "Video Remot TV" --notes "Hasil render"
